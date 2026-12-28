@@ -1,0 +1,48 @@
+{
+ "method": "lora_all12",
+ "lr": 0.003,
+ "seed": 0,
+ "val_macro_f1": 0.6935063716857619,
+ "best_step": 1000,
+ "seconds": 131.9,
+ "encoder_params": 73728,
+ "trainable_params": 173643,
+ "test": {
+  "iou": 0.5005666792595391,
+  "f1": 0.6671701913393756,
+  "macro_f1": 0.8310046175935658,
+  "ap": 0.7059697717423653
+ },
+ "trials": [
+  {
+   "method": "lora_all12",
+   "lr": 0.0003,
+   "seed": 0,
+   "val_macro_f1": 0.6773585959214459,
+   "best_step": 1000,
+   "seconds": 132.0,
+   "encoder_params": 73728,
+   "trainable_params": 173643
+  },
+  {
+   "method": "lora_all12",
+   "lr": 0.001,
+   "seed": 0,
+   "val_macro_f1": 0.6831031966367657,
+   "best_step": 1250,
+   "seconds": 131.6,
+   "encoder_params": 73728,
+   "trainable_params": 173643
+  },
+  {
+   "method": "lora_all12",
+   "lr": 0.003,
+   "seed": 0,
+   "val_macro_f1": 0.6935063716857619,
+   "best_step": 1000,
+   "seconds": 131.9,
+   "encoder_params": 73728,
+   "trainable_params": 173643
+  }
+ ]
+}

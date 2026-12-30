@@ -8,17 +8,22 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 from data import IGNORE, ROOT, Marida
+from forest import features
+from losses import lovasz
 from metrics import evaluate
-from models import METHODS, make_model
+from models import METHODS, make_model, veto_loss
+from watertypes import SUFFIXES, WaterExperts, find_types
 
-CROP = 64
+CROP = 64                           # methods with _near look at 32 x 32 pixels, so one cell covers 2.3 pixels instead of 4.6; see run()
+VETO_WEIGHT = 0.5
+LOVASZ_WEIGHT = 0.5      # methods ending in _lovasz add a loss that follows debris IoU; chosen in the short screening, see screen.py
 HEAD_LR = 1e-3
 REST = float(os.environ.get('GPU_REST', 0))     # seconds of rest per second of GPU work, to keep a laptop cool
 SAMPLING, WEIGHTING = 0.0, 0.5      # powers of the class frequency; chosen on validation, see balance.py
 # Three learning rates per method. For adapters and full fine-tuning the rate applies to the encoder part.
 RATES = {'full': (1e-5, 3e-5, 1e-4), 'lora': (3e-4, 1e-3, 3e-3), 'frozen': (3e-4, 1e-3, 3e-3),
          'scratch': (1e-3, 3e-3, 1e-2)}
-rates = lambda m: RATES['lora' if m.startswith('lora') else m if m in RATES else 'scratch']
+rates = lambda m: RATES[m if m in RATES else 'lora' if m.startswith('lora') else 'full' if m.startswith('full') else 'scratch']
 
 
 class GpuData:
@@ -26,6 +31,10 @@ class GpuData:
     def __init__(self, d, split, device):
         self.d, self.split, self.device = d, split, device
         self.mean, self.std = d.band_stats(split['train'])
+        z = features(d.pixels(split['train'])[0], self.mean, 'bands_indices')[:, 11:]
+        low, high = np.percentile(z, [1, 99], axis=0).astype(np.float32)       # ratios of small numbers have wild outliers
+        z = z.clip(low, high)
+        self.index_stats = low, high, z.mean(0), z.std(0)
         self.x = torch.from_numpy(np.array(d.images)).to(device)
         for b in range(11):
             band = self.x[:, b]
@@ -80,7 +89,14 @@ def predict(model, data, idx, bs=128):
 def run(method, lr, seed, data, truth, steps, weights, every=250, bs=32):
     torch.manual_seed(seed)
     g = torch.Generator(data.device).manual_seed(seed)
-    model = make_model(method, data.mean, data.std, weights).to(data.device)
+    global CROP
+    CROP = 32 if '_near' in method else 64
+    kind = next((s for s in SUFFIXES if method.endswith(s)), '')
+    model = make_model(method.removesuffix(kind).removesuffix('_lovasz').removesuffix('_near'), data.mean, data.std, weights, data.index_stats)
+    if kind:
+        data.types = getattr(data, 'types', None) or find_types(data.x, data.split['train'])
+        model.experts = WaterExperts(data.types, SUFFIXES[kind])
+    model.to(data.device)
     enc = [p for n, p in model.named_parameters() if p.requires_grad and n.startswith('encoder')]
     rest = [p for n, p in model.named_parameters() if p.requires_grad and not n.startswith('encoder')]
     groups = [{'params': rest, 'lr': HEAD_LR if enc else lr}] + ([{'params': enc, 'lr': lr}] if enc else [])
@@ -96,8 +112,13 @@ def run(method, lr, seed, data, truth, steps, weights, every=250, bs=32):
         with torch.autocast(data.device, torch.bfloat16):
             out = model(x)
         loss = F.cross_entropy(out.float(), y, ignore_index=IGNORE, reduction='none')
+        conf = w
         w = w * (y != IGNORE) * data.class_w[y.clamp(max=10)]
         loss = (loss * w).sum() / w.sum()
+        if getattr(model, 'veto', None) is not None:
+            loss = loss + VETO_WEIGHT * veto_loss(model.veto_map, y, conf)
+        if '_lovasz' in method and (y == 0).any():
+            loss = loss + LOVASZ_WEIGHT * lovasz(out.float().softmax(1)[:, 0], y == 0, conf * (y != IGNORE))
         opt.zero_grad(set_to_none=True)
         loss.backward()
         torch.nn.utils.clip_grad_norm_([p for q in groups for p in q['params']], 1.0)
@@ -125,9 +146,13 @@ def main():
     a.add_argument('--methods', nargs='+', default=METHODS)
     a.add_argument('--steps', type=int, default=1500)
     a.add_argument('--seeds', type=int, default=3)
+    a.add_argument('--save-weights', action='store_true', help='keep the model of seed 0')
+    a.add_argument('--extra', type=Path, help='folder with extra training patches made by mados.py')
     a = a.parse_args()
     device = 'cuda'
     d = Marida(a.data)
+    if a.extra:
+        d.add_training(a.extra)
     split = d.split(a.split)
     data = GpuData(d, split, device)
     truth = {s: (lambda p: (p[1], p[3]))(d.pixels(split[s])) for s in ('val', 'test')}
@@ -135,7 +160,8 @@ def main():
     out = a.out / a.split
     out.mkdir(parents=True, exist_ok=True)
     for method in a.methods:
-        if (out / f'{method}_s{a.seeds - 1}.json').exists():        # finished earlier
+        name = method + ('_' + a.extra.name if a.extra else '')
+        if (out / f'{name}_s{a.seeds - 1}.npz').exists():         # finished earlier on this computer
             continue
         trials = [(lr, *run(method, lr, 0, data, truth, a.steps, weights)) for lr in rates(method)]
         lr = max(trials, key=lambda t: t[2]['val_macro_f1'])[0]
@@ -146,10 +172,12 @@ def main():
             model, info = kept[0] if seed == 0 else run(method, lr, seed, data, truth, a.steps, weights)
             prob = predict(model, data, split['test'])            # the test set is read here and nowhere else
             res, cms = evaluate(*truth['test'][:1], prob, truth['test'][1])
-            np.savez_compressed(out / f'{method}_s{seed}.npz', prob=prob.astype(np.float16), cms=cms,
+            if a.save_weights and seed == 0:
+                torch.save(model.state_dict(), out / f'{name}_s0.pth')
+            np.savez_compressed(out / f'{name}_s{seed}.npz', prob=prob.astype(np.float16), cms=cms,
                                 val_prob=predict(model, data, split['val']).astype(np.float16))
-            (out / f'{method}_s{seed}.json').write_text(json.dumps({**info, 'test': res, 'trials': log}, indent=1))
-            print(a.split, method, f'lr={lr:g} seed={seed} val={info["val_macro_f1"]:.3f}',
+            (out / f'{name}_s{seed}.json').write_text(json.dumps({**info, 'test': res, 'trials': log}, indent=1))
+            print(a.split, name, f'lr={lr:g} seed={seed} val={info["val_macro_f1"]:.3f}',
                   {k: round(v, 3) for k, v in res.items()}, f'{info["seconds"]}s', flush=True)
         del kept
         torch.cuda.empty_cache()

@@ -65,9 +65,21 @@ class Marida:
             c[k] for k in ('patches', 'scenes', 'labels', 'conf', 'official'))
         self.tiles = np.array([s.split('_')[1] for s in self.scenes])
         self.regions = np.array([region(t) for t in self.tiles])
+        self.extra = np.array([], int)
+
+    def add_training(self, folder):
+        """Append patches of another dataset (see mados.py). They only ever join the training part of a split."""
+        c, n = np.load(Path(folder) / 'extra.npz'), len(self.labels)
+        self.images = np.concatenate([self.images, np.load(Path(folder) / 'extra.npy')])
+        self.labels, self.conf, self.scenes = (np.concatenate([getattr(self, k), c[k]]) for k in ('labels', 'conf', 'scenes'))
+        self.extra = np.arange(n, len(self.labels))
 
     def split(self, name):
         """Patch indices for train, val and test. `name` is 'official' or the region that is held out."""
+        out = self.own_split(name)
+        return {**out, 'train': np.concatenate([out['train'], self.extra])}
+
+    def own_split(self, name):
         if name == 'official':
             return {s: np.flatnonzero(self.official == s) for s in ('train', 'val', 'test')}
         test = self.regions == name
@@ -75,10 +87,10 @@ class Marida:
         val = np.zeros(len(test), bool)
         for r in sorted(set(self.regions[~test])):
             for has_debris in (True, False):       # one scene in five goes to validation, with and without debris
-                group = [s for s in sorted(set(self.scenes[self.regions == r]))
-                         if (self.labels[self.scenes == s] == 0).any() == has_debris]
+                scenes, labels = self.scenes[:len(test)], self.labels[:len(test)]          # without added patches
+                group = [s for s in sorted(set(scenes[self.regions == r])) if (labels[scenes == s] == 0).any() == has_debris]
                 np.random.default_rng(0).shuffle(group)
-                val |= np.isin(self.scenes, group[::5])
+                val |= np.isin(scenes, group[::5])
         return {'train': np.flatnonzero(~test & ~val), 'val': np.flatnonzero(val), 'test': np.flatnonzero(test)}
 
     def band_stats(self, idx):

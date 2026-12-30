@@ -8,10 +8,11 @@ Marine debris can be mapped in free Sentinel-2 satellite images, but labelled ex
 
 ## Main findings
 
-- **The standard test and the average over new regions disagree.** On the official test, a random forest finds debris best (IoU 0.66 against 0.49 for the fully fine-tuned encoder). Averaged over three unseen regions, the encoder is ahead (0.59 against 0.46), but the interval of the difference still includes zero (-0.01 to +0.20). The lead comes from Central America; in the other places the forest is ahead.
+- **The standard test and the average over new regions disagree.** On the official test, a random forest finds debris best among the models of the first part (IoU 0.66 against 0.49 for the fully fine-tuned encoder). Averaged over three unseen regions, the encoder is ahead (0.59 against 0.46), but the interval of the difference still includes zero (-0.01 to +0.20). The lead comes from Central America; in the other places the forest is ahead.
 - **Averaged over all classes the encoder is better.** Mean macro-F1 in unseen regions is 0.79 against 0.59 for the forest (difference +0.15 to +0.26). The gain is clear on the official test, in Central America and in the other places; in Hispaniola it is small and uncertain.
 - **Position matters a little.** With 73,728 parameters each, adapters in the last four blocks find debris better than adapters in the first or middle four (+0.03 IoU, intervals above zero). Full fine-tuning is better still, by 0.05, with about 300 times as many trainable encoder parameters. Among the held-out regions the effect of position appears only in Hispaniola, and adapters spread over all 12 blocks do about as well as the last four.
 - **Past observations of the same place help with debris.** They raise debris IoU of the fine-tuned encoder in both regions with enough data (0.43 to 0.51 and 0.76 to 0.80), more than any control memory does. Macro-F1 over all classes does not change measurably.
+- **Follow-up, preliminary: the encoder finds debris better with spectral indices and attention.** With eight indices as a third source of features, weighed by attention in every pixel, mean debris IoU in unseen regions rises from 0.59 to 0.65 (gain +0.02 to +0.10) and on the official test from 0.49 to 0.67 (gain +0.10 to +0.26). Whether attention itself is needed is not shown. Mean macro-F1 does not change measurably; in Central America it falls from 0.82 to 0.79. See [Follow-up](#follow-up-can-the-fine-tuned-encoder-find-more-debris).
 
 ## Why a second test protocol?
 
@@ -93,6 +94,29 @@ For each scene of a held-out region, a memory holds labelled pixels from **earli
 
 For the fine-tuned encoder the gain is +0.08 (+0.05 to +0.11) in Central America and +0.04 (+0.02 to +0.06) in Hispaniola. Same-place memory also beats each control in both regions, with every interval above zero. Shuffled labels and random pixels give almost no gain, so the labels of similar pixels matter. In Hispaniola, memory from other regions gives about half of the gain, so not all of it is specific to the place. For the forest the gain is clear only in Central America. In Hispaniola, retraining the forest with the same scenes scores highest (0.83 against 0.80 for the encoder with retrieval); I did not retrain the encoder with them. In the third group only five scenes and 49 debris pixels qualify, too few for a conclusion.
 
+## Follow-up: can the fine-tuned encoder find more debris?
+
+These models were designed **after** I had seen the test results above, and several were tried. Read the numbers as preliminary; they need confirmation on scenes that played no part in the design. Each model still chooses its learning rate and checkpoint on validation scenes and is trained with three seeds.
+
+**The attention model.** The indices combine bands into signals known to stand out for floating material. The model gets the eight indices of the forest as a third source next to encoder features and raw bands. In every pixel, attention weighs the three sources and a gate decides how much of the mix is passed on. The mix goes to the head together with the encoder features and the raw bands.
+
+| Marine Debris IoU | Official test | Central America | Hispaniola | Other places | Mean of three regions | minus full fine-tuning |
+|---|---:|---:|---:|---:|---:|---:|
+| Full fine-tuning | 0.49 | 0.54 | 0.73 | 0.49 | 0.59 |  |
+| + indices, plain mixing layer | 0.62 | 0.60 | 0.71 | 0.50 | 0.61 | +0.02 (-0.04 to +0.08) |
+| **+ indices, attention over sources** | 0.67 | 0.61 | 0.79 | 0.55 | 0.65 | +0.06 (+0.02 to +0.10) |
+| Attention model + Lovasz loss | 0.75 | 0.57 | 0.83 | 0.65 | 0.69 | +0.10 (+0.04 to +0.16) |
+| Attention model + 111 MADOS scenes in training | 0.55 | 0.60 | 0.81 | 0.48 | 0.63 | +0.04 (-0.01 to +0.11) |
+| Attention model + an expert per water type | 0.66 | 0.67 | 0.79 | 0.48 | 0.65 | +0.06 (+0.02 to +0.11) |
+
+Here the intervals resample scenes and training runs together. [results/followup.md](results/followup.md) lists all twelve follow-up models, also those that did worse, and their differences from the attention model.
+
+- **Is it the attention?** Not shown. The attention model is ahead of a plain mixing layer of about the same size by 0.04, but the interval just includes zero (-0.004 to +0.095).
+- **A loss that follows IoU** ([Lovasz](https://arxiv.org/abs/1705.08790)) gives the highest mean over regions. Its gain over the attention model is +0.07 on the official test, with an interval just above zero (+0.004 to +0.15). Over the regions the gain is not proven (-0.01 to +0.09), and in Central America its score is lower.
+- **More scenes did not help debris.** [MADOS](https://doi.org/10.5281/zenodo.10664073) contains all 63 MARIDA scenes, so I compared pixels and kept only the 111 scenes that are new (the list is in `mados_new_scenes.txt`; the comparison script is not included). With them, debris is mistaken for ships less often, but water is mistaken for debris more often. Mean macro-F1 over the regions is 0.82 against 0.79, but the interval includes zero and the gain comes from Hispaniola alone. On the official test both debris IoU (0.67 to 0.55) and macro-F1 (0.88 to 0.84) fall. MADOS gives no locations, so some of these scenes may lie in a held-out region.
+- **Experts per water type** score higher in Central America (+0.06, interval above zero) and lower in the other places (-0.07, interval just includes zero). The type of water is found from the image alone.
+- **Short tests of about 20 changes** (other attention formulas, losses, window sizes, loops, a mixture of experts) used validation scenes only; every run is in `results/screen/`.
+
 ## Method
 
 | | |
@@ -100,10 +124,10 @@ For the fine-tuned encoder the gain is +0.08 (+0.05 to +0.11) in Central America
 | Data | MARIDA: 1,381 patches of 256 x 256 pixels, 11 bands, 63 scenes, 837,377 labelled pixels. Four water-related classes are merged into Marine Water, as in the paper |
 | Encoder | ViT-S/16 trained with DINO on Sentinel-2 images ([weights](https://huggingface.co/torchgeo/vit_small_patch16_224_sentinel2_all_dino), SSL4EO-S12) |
 | Input | 64 x 64 crops enlarged to 224 x 224; the two bands missing in MARIDA are set to zero |
-| Head | Small convolutional head on encoder features and raw bands; the same head for every encoder model |
+| Head | Small convolutional head on encoder features and raw bands; the same head for every encoder model of the first part. The index models add a third input |
 | Adapters | LoRA on the query-key-value layer. Rank 12 in four blocks or rank 4 in all twelve: 73,728 parameters each, against 22.6 million in the encoder |
 | Baselines | Random forest on single pixels, the head without encoder, a small U-Net |
-| Selection | Three settings per method, chosen by macro-F1 on validation scenes. The test set is never used for selection. A few interrupted runs were repeated; the last complete run is reported |
+| Selection | Three settings per method, chosen by macro-F1 on validation scenes. The test set is never used to choose settings, but the follow-up models were designed after seeing test results. A few interrupted runs were repeated; the last complete run is reported |
 
 ## Limits
 
@@ -111,25 +135,31 @@ For the fine-tuned encoder the gain is +0.08 (+0.05 to +0.11) in Central America
 - Labels are sparse. Scores cover annotated pixels, not whole images.
 - Class balancing for the neural models was chosen on the official validation scenes; some of them lie in regions that are held out later.
 - For five of the eight neural methods the best learning rate was the largest one tried in at least two of the four splits. A wider search might help them and could change the comparison of adapter positions.
-- Intervals reflect the choice of scenes, not the variation between training runs, which can be larger than the differences between adapter positions.
+- In the first part, intervals reflect the choice of scenes, not the variation between training runs, which can be larger than the differences between adapter positions.
 - The region folds differ in training size: only 203 training patches when Central America is held out.
 
 ## Run it
 
 ```bash
-pip install -r requirements.txt
+pip install -r requirements.txt    # training and tests need an NVIDIA GPU
 python tests/test_core.py          # synthetic data, no download
 # put MARIDA.zip and the encoder weights into data/, then:
 python data.py
 bash run_all.sh                    # GPU_REST=1 halves the GPU load
 for s in central_america hispaniola other; do python retrieval.py $s full; done
 python report.py
+
+# follow-up: one split and one model at a time; endings such as _lovasz or _watertypes switch on the variants
+python train.py central_america --methods full_indices_mix full_indices_attention full_indices_attention_lovasz
+python mados.py                    # needs data/mados/MADOS.zip; keeps only the scenes in mados_new_scenes.txt
+python train.py central_america --methods full_indices_attention --extra data/mados
+python followup.py                 # needs every model listed in followup.py on all four splits; _mados means --extra data/mados
 ```
 
-`data.py` reads the zip file and builds the splits, `models.py` holds the adapters, `train.py` and `forest.py` run the experiments, `retrieval.py` tests past observations, `metrics.py` and `report.py` compute scores and tables. The dataset, the encoder weights and the saved predictions (about 350 MB) are not in this repository; the scores of every run are in `results/`.
+`data.py` reads the zip file and builds the splits, `models.py` holds the adapters, `train.py` and `forest.py` run the experiments, `retrieval.py` tests past observations, `metrics.py`, `report.py` and `followup.py` compute scores and tables. For the follow-up, `losses.py` and `watertypes.py` hold the added parts, `screen.py` and `attention.py` the short tests, and `layers.py` looks inside a trained model. The dataset, the encoder weights and the saved predictions (about 700 MB) are not in this repository; the scores of every run are in `results/`.
 
 ## Credits
 
-MARIDA by Kikaki et al. (2022), CC BY 4.0. Encoder weights by Wang et al. (SSL4EO-S12) through TorchGeo, CC BY 4.0. Spectral index formulas follow the MARIDA authors' code (MIT).
+MARIDA by Kikaki et al. (2022), CC BY 4.0. MADOS by Kikaki et al. (2024), CC BY 4.0. Encoder weights by Wang et al. (SSL4EO-S12) through TorchGeo, CC BY 4.0. Spectral index formulas follow the MARIDA authors' code (MIT).
 
 Developed and documented with AI tools.

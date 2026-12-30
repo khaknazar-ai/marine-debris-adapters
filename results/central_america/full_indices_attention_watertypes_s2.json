@@ -1,0 +1,48 @@
+{
+ "method": "full_indices_attention_watertypes",
+ "lr": 3e-05,
+ "seed": 2,
+ "val_macro_f1": 0.6819346059278544,
+ "best_step": 1250,
+ "seconds": 289.4,
+ "encoder_params": 22648704,
+ "trainable_params": 23050295,
+ "test": {
+  "iou": 0.6945812807881774,
+  "f1": 0.8197674418604651,
+  "macro_f1": 0.7755875135468983,
+  "ap": 0.8513313401175827
+ },
+ "trials": [
+  {
+   "method": "full_indices_attention_watertypes",
+   "lr": 1e-05,
+   "seed": 0,
+   "val_macro_f1": 0.7001995689069784,
+   "best_step": 1000,
+   "seconds": 310.5,
+   "encoder_params": 22648704,
+   "trainable_params": 23050295
+  },
+  {
+   "method": "full_indices_attention_watertypes",
+   "lr": 3e-05,
+   "seed": 0,
+   "val_macro_f1": 0.7070745637313421,
+   "best_step": 1000,
+   "seconds": 301.2,
+   "encoder_params": 22648704,
+   "trainable_params": 23050295
+  },
+  {
+   "method": "full_indices_attention_watertypes",
+   "lr": 0.0001,
+   "seed": 0,
+   "val_macro_f1": 0.696838348712098,
+   "best_step": 1500,
+   "seconds": 286.1,
+   "encoder_params": 22648704,
+   "trainable_params": 23050295
+  }
+ ]
+}

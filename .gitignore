@@ -3,3 +3,4 @@ __pycache__/
 *.pth
 results/**/*.npz
 results/logs/
+.pytest_cache/

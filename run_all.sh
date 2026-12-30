@@ -5,6 +5,6 @@ PY=${PY:-python}
 mkdir -p results/logs
 for s in official central_america hispaniola other; do
   $PY -B train.py $s >> results/logs/train_$s.log 2>&1 || exit 1
-  [ -f results/$s/forest_bands_indices_s2.json ] || $PY -B forest.py $s > results/logs/forest_$s.log 2>&1 || exit 1
+  [ -f results/$s/forest_bands_indices_s2.npz ] || $PY -B forest.py $s > results/logs/forest_$s.log 2>&1 || exit 1
 done
 echo done
